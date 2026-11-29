@@ -1,4 +1,6 @@
 import { useState } from "react";
+import * as Speech from "expo-speech";
+
 import {
   ActivityIndicator,
   FlatList,
@@ -15,26 +17,23 @@ import { NativeStackScreenProps } from "@react-navigation/native-stack";
 
 import { RootStackParamList } from "../../App";
 import { sendChatMessage } from "../services/api";
+import {
+  Message,
+  useChat,
+} from "../context/ChatContext";
 
 type Props = NativeStackScreenProps<
   RootStackParamList,
   "Assistant"
 >;
 
-type Message = {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-};
-
 export default function AssistantScreen({
   navigation,
 }: Props) {
   const [input, setInput] = useState("");
-
-  const [messages, setMessages] = useState<Message[]>([]);
-
   const [loading, setLoading] = useState(false);
+
+  const { messages, addMessage } = useChat();
 
   const sendMessage = async () => {
     const message = input.trim();
@@ -43,47 +42,27 @@ export default function AssistantScreen({
       return;
     }
 
-    const userMessage: Message = {
-      id: `${Date.now()}-user`,
-      role: "user",
-      content: message,
-    };
-
-    setMessages((currentMessages) => [
-      ...currentMessages,
-      userMessage,
-    ]);
-
     setInput("");
     setLoading(true);
 
     try {
+      await addMessage("user", message);
+
       const reply = await sendChatMessage(message);
 
-      const assistantMessage: Message = {
-        id: `${Date.now()}-assistant`,
-        role: "assistant",
-        content: reply,
-      };
+      await addMessage("assistant", reply);
 
-      setMessages((currentMessages) => [
-        ...currentMessages,
-        assistantMessage,
-      ]);
+      Speech.speak(reply, {
+        language: "fi-FI",
+        rate: 1.0,
+      });
     } catch (error) {
       console.error("Chat request failed:", error);
 
-      const errorMessage: Message = {
-        id: `${Date.now()}-error`,
-        role: "assistant",
-        content:
-          "Could not connect to JARVIS backend.",
-      };
-
-      setMessages((currentMessages) => [
-        ...currentMessages,
-        errorMessage,
-      ]);
+      await addMessage(
+        "assistant",
+        "Could not connect to JARVIS backend."
+      );
     } finally {
       setLoading(false);
     }
@@ -146,6 +125,17 @@ export default function AssistantScreen({
         >
           <Text style={styles.navigationText}>
             Notes
+          </Text>
+        </Pressable>
+
+        <Pressable
+          style={styles.navigationButton}
+          onPress={() =>
+            navigation.navigate("Reminders")
+          }
+        >
+          <Text style={styles.navigationText}>
+            Reminders
           </Text>
         </Pressable>
       </View>
