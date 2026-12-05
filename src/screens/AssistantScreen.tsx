@@ -2,7 +2,16 @@ import { useState } from "react";
 import * as Speech from "expo-speech";
 
 import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from "expo-audio";
+
+import {
   ActivityIndicator,
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -15,8 +24,20 @@ import {
 
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 
+import {
+  push,
+  ref,
+} from "firebase/database";
+
 import { RootStackParamList } from "../../App";
-import { sendChatMessage } from "../services/api";
+
+import {
+  sendChatMessage,
+  transcribeAudio,
+} from "../services/api";
+
+import { database } from "../services/firebase";
+
 import {
   Message,
   useChat,
@@ -32,8 +53,87 @@ export default function AssistantScreen({
 }: Props) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [transcribing, setTranscribing] =
+    useState(false);
 
   const { messages, addMessage } = useChat();
+
+  const audioRecorder = useAudioRecorder(
+    RecordingPresets.HIGH_QUALITY
+  );
+
+  const recorderState =
+    useAudioRecorderState(audioRecorder);
+
+  const startRecording = async () => {
+    try {
+      const permission =
+        await AudioModule.requestRecordingPermissionsAsync();
+
+      if (!permission.granted) {
+        Alert.alert(
+          "Microphone permission",
+          "Microphone permission is required."
+        );
+
+        return;
+      }
+
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+
+      await audioRecorder.prepareToRecordAsync();
+
+      audioRecorder.record();
+    } catch (error) {
+      console.error(
+        "Recording start failed:",
+        error
+      );
+    }
+  };
+
+  const stopRecording = async () => {
+    try {
+      await audioRecorder.stop();
+
+      const audioUri = audioRecorder.uri;
+
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      });
+
+      if (!audioUri) {
+        console.error(
+          "No audio recording found"
+        );
+
+        return;
+      }
+
+      setTranscribing(true);
+
+      const text =
+        await transcribeAudio(audioUri);
+
+      setInput(text);
+    } catch (error) {
+      console.error(
+        "Audio transcription failed:",
+        error
+      );
+
+      Alert.alert(
+        "Transcription failed",
+        "JARVIS could not understand the recording."
+      );
+    } finally {
+      setTranscribing(false);
+    }
+  };
 
   const sendMessage = async () => {
     const message = input.trim();
@@ -48,16 +148,52 @@ export default function AssistantScreen({
     try {
       await addMessage("user", message);
 
-      const reply = await sendChatMessage(message);
+      const result =
+        await sendChatMessage(message);
 
-      await addMessage("assistant", reply);
+      if (result.type === "tool_call") {
+        if (result.tool === "create_note") {
+          const content =
+            result.arguments.content;
 
-      Speech.speak(reply, {
+          const notesRef =
+            ref(database, "notes");
+
+          await push(notesRef, {
+            content,
+          });
+
+          const confirmation =
+            `Muistiinpano tallennettu: ${content}`;
+
+          await addMessage(
+            "assistant",
+            confirmation
+          );
+
+          Speech.speak(confirmation, {
+            language: "fi-FI",
+            rate: 1.0,
+          });
+        }
+
+        return;
+      }
+
+      await addMessage(
+        "assistant",
+        result.message
+      );
+
+      Speech.speak(result.message, {
         language: "fi-FI",
         rate: 1.0,
       });
     } catch (error) {
-      console.error("Chat request failed:", error);
+      console.error(
+        "Chat request failed:",
+        error
+      );
 
       await addMessage(
         "assistant",
@@ -73,7 +209,8 @@ export default function AssistantScreen({
   }: {
     item: Message;
   }) => {
-    const isUser = item.role === "user";
+    const isUser =
+      item.role === "user";
 
     return (
       <View
@@ -163,7 +300,9 @@ export default function AssistantScreen({
           data={messages}
           keyExtractor={(item) => item.id}
           renderItem={renderMessage}
-          contentContainerStyle={styles.messageList}
+          contentContainerStyle={
+            styles.messageList
+          }
         />
       )}
 
@@ -177,6 +316,16 @@ export default function AssistantScreen({
         </View>
       )}
 
+      {transcribing && (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator />
+
+          <Text style={styles.loadingText}>
+            Transcribing...
+          </Text>
+        </View>
+      )}
+
       <View style={styles.inputArea}>
         <TextInput
           style={styles.input}
@@ -185,16 +334,46 @@ export default function AssistantScreen({
           placeholder="Message JARVIS..."
           placeholderTextColor="#777777"
           multiline
-          editable={!loading}
+          editable={
+            !loading &&
+            !transcribing
+          }
         />
 
         <Pressable
           style={[
+            styles.micButton,
+            recorderState.isRecording &&
+              styles.micButtonRecording,
+            transcribing &&
+              styles.buttonDisabled,
+          ]}
+          onPress={
+            recorderState.isRecording
+              ? stopRecording
+              : startRecording
+          }
+          disabled={transcribing}
+        >
+          <Text style={styles.micButtonText}>
+            {recorderState.isRecording
+              ? "Stop"
+              : "Mic"}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          style={[
             styles.sendButton,
-            loading && styles.sendButtonDisabled,
+            (loading ||
+              transcribing) &&
+              styles.sendButtonDisabled,
           ]}
           onPress={sendMessage}
-          disabled={loading}
+          disabled={
+            loading ||
+            transcribing
+          }
         >
           <Text style={styles.sendButtonText}>
             Send
@@ -317,7 +496,7 @@ const styles = StyleSheet.create({
   inputArea: {
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 10,
+    gap: 8,
     padding: 12,
     borderTopWidth: 1,
     borderTopColor: "#242424",
@@ -335,6 +514,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     color: "#ffffff",
+  },
+
+  micButton: {
+    backgroundColor: "#2a2a2a",
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderRadius: 18,
+  },
+
+  micButtonRecording: {
+    backgroundColor: "#555555",
+  },
+
+  micButtonText: {
+    color: "#ffffff",
+    fontWeight: "700",
+  },
+
+  buttonDisabled: {
+    opacity: 0.5,
   },
 
   sendButton: {

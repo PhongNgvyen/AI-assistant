@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 
 import chatRoutes from "./routes/chatRoutes.js";
+import transcriptionRoutes from "./routes/transcriptionRoutes.js";
 
 const app = express();
 const PORT = 3001;
@@ -18,9 +19,8 @@ app.get("/health", (_req, res) => {
 });
 
 app.use("/api/chat", chatRoutes);
+app.use("/api/transcribe", transcriptionRoutes);
 
 app.listen(PORT, "0.0.0.0", () => {
-  console.log(
-    `JARVIS backend running on port ${PORT}`
-  );
+  console.log(`JARVIS backend running on port ${PORT}`);
 });

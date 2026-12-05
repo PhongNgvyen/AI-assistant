@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+
 import { getAIResponse } from "../services/aiService.js";
 
 export async function chat(
@@ -17,13 +18,11 @@ export async function chat(
       });
     }
 
-    const reply = await getAIResponse(
+    const result = await getAIResponse(
       message.trim()
     );
 
-    return res.status(200).json({
-      message: reply,
-    });
+    return res.status(200).json(result);
   } catch (error) {
     console.error("Chat error:", error);
 
