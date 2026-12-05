@@ -61,7 +61,11 @@ export default function AssistantScreen({
   const [transcribing, setTranscribing] =
     useState(false);
 
-  const { messages, addMessage } = useChat();
+  const {
+    messages,
+    addMessage,
+    startNewChat,
+  } = useChat();
 
   const audioRecorder = useAudioRecorder(
     RecordingPresets.HIGH_QUALITY
@@ -225,15 +229,17 @@ export default function AssistantScreen({
         }
       }
 
-      await addMessage(
-        "assistant",
-        result.message
-      );
+      if (result.type === "message") {
+        await addMessage(
+          "assistant",
+          result.message
+        );
 
-      Speech.speak(result.message, {
-        language: "fi-FI",
-        rate: 1.0,
-      });
+        Speech.speak(result.message, {
+          language: "fi-FI",
+          rate: 1.0,
+        });
+      }
     } catch (error) {
       console.error(
         "Chat request failed:",
@@ -287,6 +293,15 @@ export default function AssistantScreen({
       keyboardVerticalOffset={90}
     >
       <View style={styles.topNavigation}>
+        <Pressable
+          style={styles.navigationButton}
+          onPress={startNewChat}
+        >
+          <Text style={styles.navigationText}>
+            New Chat
+          </Text>
+        </Pressable>
+
         <Pressable
           style={styles.navigationButton}
           onPress={() =>
@@ -436,6 +451,7 @@ const styles = StyleSheet.create({
 
   topNavigation: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 12,

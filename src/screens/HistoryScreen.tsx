@@ -1,42 +1,158 @@
+import { useEffect, useState } from "react";
+
 import {
   FlatList,
+  Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+
+import { NativeStackScreenProps } from "@react-navigation/native-stack";
+
+import {
+  onValue,
+  ref,
+} from "firebase/database";
+
+import { RootStackParamList } from "../../App";
+
+import { database } from "../services/firebase";
 
 import {
   Message,
   useChat,
 } from "../context/ChatContext";
 
-export default function HistoryScreen() {
-  const { messages } = useChat();
+type Props = NativeStackScreenProps<
+  RootStackParamList,
+  "History"
+>;
 
-  const renderMessage = ({
+type Conversation = {
+  id: string;
+  preview: string;
+  updatedAt: number;
+};
+
+export default function HistoryScreen({
+  navigation,
+}: Props) {
+  const [conversations, setConversations] =
+    useState<Conversation[]>([]);
+
+  const { openConversation } = useChat();
+
+  useEffect(() => {
+    const conversationsRef = ref(
+      database,
+      "conversations"
+    );
+
+    const unsubscribe = onValue(
+      conversationsRef,
+      (snapshot) => {
+        const data = snapshot.val();
+
+        if (!data) {
+          setConversations([]);
+          return;
+        }
+
+        const loadedConversations: Conversation[] =
+          Object.entries(data).map(
+            ([conversationId, value]) => {
+              const conversation = value as {
+                messages?: Record<
+                  string,
+                  Omit<Message, "id">
+                >;
+              };
+
+              const messages = conversation.messages
+                ? Object.values(
+                    conversation.messages
+                  )
+                : [];
+
+              messages.sort(
+                (a, b) =>
+                  a.createdAt - b.createdAt
+              );
+
+              const firstUserMessage =
+                messages.find(
+                  (message) =>
+                    message.role === "user"
+                );
+
+              const lastMessage =
+                messages[
+                  messages.length - 1
+                ];
+
+              return {
+                id: conversationId,
+
+                preview:
+                  firstUserMessage?.content ||
+                  "New conversation",
+
+                updatedAt:
+                  lastMessage?.createdAt || 0,
+              };
+            }
+          );
+
+        loadedConversations.sort(
+          (a, b) =>
+            b.updatedAt - a.updatedAt
+        );
+
+        setConversations(
+          loadedConversations
+        );
+      }
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  const openChat = (
+    conversationId: string
+  ) => {
+    openConversation(conversationId);
+
+    navigation.navigate("Assistant");
+  };
+
+  const renderConversation = ({
     item,
   }: {
-    item: Message;
+    item: Conversation;
   }) => {
-    const isUser = item.role === "user";
+    const date = new Date(
+      item.updatedAt
+    ).toLocaleString();
 
     return (
-      <View
-        style={[
-          styles.messageCard,
-          isUser
-            ? styles.userMessage
-            : styles.assistantMessage,
-        ]}
+      <Pressable
+        style={styles.conversationCard}
+        onPress={() =>
+          openChat(item.id)
+        }
       >
-        <Text style={styles.roleText}>
-          {isUser ? "YOU" : "JARVIS"}
+        <Text
+          style={styles.preview}
+          numberOfLines={2}
+        >
+          {item.preview}
         </Text>
 
-        <Text style={styles.messageText}>
-          {item.content}
+        <Text style={styles.date}>
+          {date}
         </Text>
-      </View>
+      </Pressable>
     );
   };
 
@@ -46,26 +162,24 @@ export default function HistoryScreen() {
         Conversation History
       </Text>
 
-      <Text style={styles.subtitle}>
-        Your current conversation with JARVIS.
-      </Text>
-
-      {messages.length === 0 ? (
-        <View style={styles.emptyCard}>
-          <Text style={styles.emptyTitle}>
-            No conversations
-          </Text>
-
+      {conversations.length === 0 ? (
+        <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>
-            Start a conversation with JARVIS.
+            No conversations yet.
           </Text>
         </View>
       ) : (
         <FlatList
-          data={messages}
-          keyExtractor={(item) => item.id}
-          renderItem={renderMessage}
-          contentContainerStyle={styles.messageList}
+          data={conversations}
+          keyExtractor={(item) =>
+            item.id
+          }
+          renderItem={
+            renderConversation
+          }
+          contentContainerStyle={
+            styles.list
+          }
         />
       )}
     </View>
@@ -76,70 +190,50 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#000000",
-    padding: 20,
   },
 
   title: {
     color: "#ffffff",
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: "700",
+    paddingHorizontal: 16,
+    paddingTop: 20,
+    paddingBottom: 10,
   },
 
-  subtitle: {
-    color: "#737373",
-    marginTop: 7,
-    marginBottom: 25,
+  list: {
+    padding: 16,
   },
 
-  emptyCard: {
-    backgroundColor: "#121212",
+  conversationCard: {
+    backgroundColor: "#151515",
     borderWidth: 1,
     borderColor: "#292929",
     borderRadius: 14,
-    padding: 20,
+    padding: 16,
+    marginBottom: 12,
   },
 
-  emptyTitle: {
-    color: "#e5e5e5",
+  preview: {
+    color: "#f5f5f5",
     fontSize: 16,
     fontWeight: "600",
   },
 
+  date: {
+    color: "#737373",
+    fontSize: 12,
+    marginTop: 8,
+  },
+
+  emptyContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
   emptyText: {
     color: "#737373",
-    marginTop: 7,
-  },
-
-  messageList: {
-    paddingBottom: 20,
-  },
-
-  messageCard: {
-    padding: 14,
-    borderRadius: 14,
-    marginBottom: 12,
-  },
-
-  userMessage: {
-    backgroundColor: "#333333",
-  },
-
-  assistantMessage: {
-    backgroundColor: "#151515",
-    borderWidth: 1,
-    borderColor: "#292929",
-  },
-
-  roleText: {
-    color: "#a3a3a3",
-    fontSize: 10,
-    fontWeight: "700",
-    marginBottom: 5,
-  },
-
-  messageText: {
-    color: "#f5f5f5",
     fontSize: 16,
-    lineHeight: 22,
   },
 });

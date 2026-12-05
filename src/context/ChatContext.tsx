@@ -3,6 +3,7 @@ import {
   ReactNode,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -23,10 +24,18 @@ export type Message = {
 
 type ChatContextType = {
   messages: Message[];
+  currentConversationId: string | null;
+
   addMessage: (
     role: "user" | "assistant",
     content: string
   ) => Promise<void>;
+
+  startNewChat: () => void;
+
+  openConversation: (
+    conversationId: string
+  ) => void;
 };
 
 const ChatContext = createContext<
@@ -40,8 +49,24 @@ export function ChatProvider({
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
 
+  const [
+    currentConversationId,
+    setCurrentConversationId,
+  ] = useState<string | null>(null);
+
+  const conversationIdRef =
+    useRef<string | null>(null);
+
   useEffect(() => {
-    const messagesRef = ref(database, "messages");
+    if (!currentConversationId) {
+      setMessages([]);
+      return;
+    }
+
+    const messagesRef = ref(
+      database,
+      `conversations/${currentConversationId}/messages`
+    );
 
     const unsubscribe = onValue(
       messagesRef,
@@ -54,23 +79,26 @@ export function ChatProvider({
         }
 
         const loadedMessages: Message[] =
-          Object.entries(data).map(([id, value]) => {
-            const message = value as {
-              role: "user" | "assistant";
-              content: string;
-              createdAt: number;
-            };
+          Object.entries(data).map(
+            ([id, value]) => {
+              const message = value as {
+                role: "user" | "assistant";
+                content: string;
+                createdAt: number;
+              };
 
-            return {
-              id,
-              role: message.role,
-              content: message.content,
-              createdAt: message.createdAt,
-            };
-          });
+              return {
+                id,
+                role: message.role,
+                content: message.content,
+                createdAt: message.createdAt,
+              };
+            }
+          );
 
         loadedMessages.sort(
-          (a, b) => a.createdAt - b.createdAt
+          (a, b) =>
+            a.createdAt - b.createdAt
         );
 
         setMessages(loadedMessages);
@@ -78,13 +106,47 @@ export function ChatProvider({
     );
 
     return () => unsubscribe();
-  }, []);
+  }, [currentConversationId]);
+
+  const getConversationId = () => {
+    if (conversationIdRef.current) {
+      return conversationIdRef.current;
+    }
+
+    const newConversationRef = push(
+      ref(database, "conversations")
+    );
+
+    const newConversationId =
+      newConversationRef.key;
+
+    if (!newConversationId) {
+      throw new Error(
+        "Could not create conversation ID"
+      );
+    }
+
+    conversationIdRef.current =
+      newConversationId;
+
+    setCurrentConversationId(
+      newConversationId
+    );
+
+    return newConversationId;
+  };
 
   const addMessage = async (
     role: "user" | "assistant",
     content: string
   ) => {
-    const messagesRef = ref(database, "messages");
+    const conversationId =
+      getConversationId();
+
+    const messagesRef = ref(
+      database,
+      `conversations/${conversationId}/messages`
+    );
 
     await push(messagesRef, {
       role,
@@ -93,11 +155,32 @@ export function ChatProvider({
     });
   };
 
+  const startNewChat = () => {
+    conversationIdRef.current = null;
+
+    setCurrentConversationId(null);
+    setMessages([]);
+  };
+
+  const openConversation = (
+    conversationId: string
+  ) => {
+    conversationIdRef.current =
+      conversationId;
+
+    setCurrentConversationId(
+      conversationId
+    );
+  };
+
   return (
     <ChatContext.Provider
       value={{
         messages,
+        currentConversationId,
         addMessage,
+        startNewChat,
+        openConversation,
       }}
     >
       {children}
