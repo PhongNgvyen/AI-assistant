@@ -23,6 +23,14 @@ export type AIResponse =
       arguments: {
         content: string;
       };
+    }
+  | {
+      type: "tool_call";
+      tool: "create_reminder";
+      arguments: {
+        content: string;
+        delaySeconds: number;
+      };
     };
 
 export async function getAIResponse(
@@ -43,8 +51,23 @@ Rules:
 - If the user clearly writes in another language, answer in that language.
 - If the language is ambiguous, answer in Finnish.
 - Keep answers clear and concise.
-- Use the create_note tool when the user asks you to save, create, add or remember something as a note.
-- Do not use create_note for normal questions.
+
+Tools:
+- Use create_note when the user asks to save, create, add or remember something as a note.
+- Use create_reminder when the user asks to be reminded after a specific amount of time.
+- Convert reminder time into seconds.
+- Do not use tools for normal questions.
+
+Examples:
+
+"Tallenna muistiinpano: osta maitoa"
+-> create_note with content "osta maitoa"
+
+"Muistuta minua 30 sekunnin päästä juomaan vettä"
+-> create_reminder with content "juomaan vettä" and delaySeconds 30
+
+"Muistuta minua 5 minuutin päästä soittamaan äidille"
+-> create_reminder with content "soittamaan äidille" and delaySeconds 300
 
 User message:
 ${message}
@@ -61,10 +84,35 @@ ${message}
             content: {
               type: "string",
               description:
-                "The actual content that should be saved as the note.",
+                "The content that should be saved as the note.",
             },
           },
           required: ["content"],
+        },
+      },
+      {
+        type: "function",
+        name: "create_reminder",
+        description:
+          "Create a reminder after a specific amount of time.",
+        parameters: {
+          type: "object",
+          properties: {
+            content: {
+              type: "string",
+              description:
+                "What the user wants to be reminded about.",
+            },
+            delaySeconds: {
+              type: "number",
+              description:
+                "How many seconds from now the reminder should trigger.",
+            },
+          },
+          required: [
+            "content",
+            "delaySeconds",
+          ],
         },
       },
     ],
@@ -76,23 +124,49 @@ ${message}
 
   if (
     functionCall &&
-    functionCall.type === "function_call" &&
-    functionCall.name === "create_note"
+    functionCall.type === "function_call"
   ) {
-    const content =
-      functionCall.arguments?.content;
+    const args = functionCall.arguments as
+      | Record<string, unknown>
+      | undefined;
 
-    if (
-      typeof content === "string" &&
-      content.trim().length > 0
-    ) {
-      return {
-        type: "tool_call",
-        tool: "create_note",
-        arguments: {
-          content: content.trim(),
-        },
-      };
+    if (functionCall.name === "create_note") {
+      const content = args?.content;
+
+      if (
+        typeof content === "string" &&
+        content.trim().length > 0
+      ) {
+        return {
+          type: "tool_call",
+          tool: "create_note",
+          arguments: {
+            content: content.trim(),
+          },
+        };
+      }
+    }
+
+    if (functionCall.name === "create_reminder") {
+      const content = args?.content;
+      const delaySeconds = args?.delaySeconds;
+
+      if (
+        typeof content === "string" &&
+        content.trim().length > 0 &&
+        typeof delaySeconds === "number" &&
+        Number.isFinite(delaySeconds) &&
+        delaySeconds > 0
+      ) {
+        return {
+          type: "tool_call",
+          tool: "create_reminder",
+          arguments: {
+            content: content.trim(),
+            delaySeconds,
+          },
+        };
+      }
     }
   }
 

@@ -16,6 +16,14 @@ export type ChatResponse =
       arguments: {
         content: string;
       };
+    }
+  | {
+      type: "tool_call";
+      tool: "create_reminder";
+      arguments: {
+        content: string;
+        delaySeconds: number;
+      };
     };
 
 type TranscriptionResponse = {

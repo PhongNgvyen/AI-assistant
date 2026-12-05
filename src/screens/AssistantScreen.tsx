@@ -39,6 +39,11 @@ import {
 import { database } from "../services/firebase";
 
 import {
+  requestNotificationPermission,
+  scheduleReminder,
+} from "../services/notifications";
+
+import {
   Message,
   useChat,
 } from "../context/ChatContext";
@@ -175,9 +180,49 @@ export default function AssistantScreen({
             language: "fi-FI",
             rate: 1.0,
           });
+
+          return;
         }
 
-        return;
+        if (result.tool === "create_reminder") {
+          const granted =
+            await requestNotificationPermission();
+
+          if (!granted) {
+            await addMessage(
+              "assistant",
+              "Ilmoituslupaa ei ole annettu."
+            );
+
+            return;
+          }
+
+          const {
+            content,
+            delaySeconds,
+          } = result.arguments;
+
+          await scheduleReminder(
+            "JARVIS Reminder",
+            content,
+            delaySeconds
+          );
+
+          const confirmation =
+            `Muistutus asetettu: ${content}`;
+
+          await addMessage(
+            "assistant",
+            confirmation
+          );
+
+          Speech.speak(confirmation, {
+            language: "fi-FI",
+            rate: 1.0,
+          });
+
+          return;
+        }
       }
 
       await addMessage(
@@ -209,8 +254,7 @@ export default function AssistantScreen({
   }: {
     item: Message;
   }) => {
-    const isUser =
-      item.role === "user";
+    const isUser = item.role === "user";
 
     return (
       <View
