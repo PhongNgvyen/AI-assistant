@@ -16,22 +16,46 @@ export async function requestNotificationPermission() {
   return permissions.granted;
 }
 
-export async function scheduleReminder(
+export async function scheduleReminderAt(
   title: string,
   body: string,
-  seconds: number
+  date: Date
 ) {
+  if (date.getTime() <= Date.now()) {
+    throw new Error(
+      "Reminder date must be in the future"
+    );
+  }
+
   return Notifications.scheduleNotificationAsync({
     content: {
       title,
       body,
       sound: true,
+
+      // Tallennetaan aika myös notificationin dataan,
+      // jotta se voidaan näyttää Reminders-sivulla.
+      data: {
+        scheduledAt: date.toISOString(),
+      },
     },
+
     trigger: {
       type:
-        Notifications.SchedulableTriggerInputTypes
-          .TIME_INTERVAL,
-      seconds,
+        Notifications.SchedulableTriggerInputTypes.DATE,
+      date,
     },
   });
+}
+
+export async function getScheduledReminders() {
+  return Notifications.getAllScheduledNotificationsAsync();
+}
+
+export async function cancelScheduledReminder(
+  identifier: string
+) {
+  await Notifications.cancelScheduledNotificationAsync(
+    identifier
+  );
 }

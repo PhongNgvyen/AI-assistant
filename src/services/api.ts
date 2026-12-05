@@ -5,6 +5,11 @@ const API_URL = process.env.EXPO_PUBLIC_API_URL;
 
 console.log("API URL:", API_URL);
 
+export type ChatHistoryMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
 export type ChatResponse =
   | {
       type: "message";
@@ -22,7 +27,7 @@ export type ChatResponse =
       tool: "create_reminder";
       arguments: {
         content: string;
-        delaySeconds: number;
+        scheduledAt: string;
       };
     };
 
@@ -31,7 +36,8 @@ type TranscriptionResponse = {
 };
 
 export async function sendChatMessage(
-  message: string
+  message: string,
+  history: ChatHistoryMessage[] = []
 ): Promise<ChatResponse> {
   if (!API_URL) {
     throw new Error(
@@ -39,15 +45,19 @@ export async function sendChatMessage(
     );
   }
 
-  const response = await fetch(`${API_URL}/api/chat`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      message,
-    }),
-  });
+  const response = await fetch(
+    `${API_URL}/api/chat`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        message,
+        history,
+      }),
+    }
+  );
 
   if (!response.ok) {
     throw new Error(
@@ -55,7 +65,8 @@ export async function sendChatMessage(
     );
   }
 
-  const data: ChatResponse = await response.json();
+  const data: ChatResponse =
+    await response.json();
 
   return data;
 }
@@ -69,9 +80,11 @@ export async function transcribeAudio(
     );
   }
 
-  const audioFile = new File(audioUri);
+  const audioFile =
+    new File(audioUri);
 
-  const formData = new FormData();
+  const formData =
+    new FormData();
 
   formData.append(
     "audio",

@@ -13,12 +13,14 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
+  TouchableWithoutFeedback,
   View,
 } from "react-native";
 
@@ -40,7 +42,7 @@ import { database } from "../services/firebase";
 
 import {
   requestNotificationPermission,
-  scheduleReminder,
+  scheduleReminderAt,
 } from "../services/notifications";
 
 import {
@@ -58,6 +60,7 @@ export default function AssistantScreen({
 }: Props) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+
   const [transcribing, setTranscribing] =
     useState(false);
 
@@ -74,7 +77,33 @@ export default function AssistantScreen({
   const recorderState =
     useAudioRecorderState(audioRecorder);
 
+  const handleNewChat = () => {
+    Keyboard.dismiss();
+
+    if (messages.length === 0) {
+      startNewChat();
+      return;
+    }
+
+    Alert.alert(
+      "Start new chat?",
+      "Your current conversation will remain saved in History.",
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: "New Chat",
+          onPress: startNewChat,
+        },
+      ]
+    );
+  };
+
   const startRecording = async () => {
+    Keyboard.dismiss();
+
     try {
       const permission =
         await AudioModule.requestRecordingPermissionsAsync();
@@ -82,7 +111,7 @@ export default function AssistantScreen({
       if (!permission.granted) {
         Alert.alert(
           "Microphone permission",
-          "Microphone permission is required."
+          "Microphone permission is required to use voice input."
         );
 
         return;
@@ -101,6 +130,11 @@ export default function AssistantScreen({
         "Recording start failed:",
         error
       );
+
+      Alert.alert(
+        "Recording failed",
+        "JARVIS could not start the microphone."
+      );
     }
   };
 
@@ -108,7 +142,8 @@ export default function AssistantScreen({
     try {
       await audioRecorder.stop();
 
-      const audioUri = audioRecorder.uri;
+      const audioUri =
+        audioRecorder.uri;
 
       await setAudioModeAsync({
         allowsRecording: false,
@@ -116,8 +151,9 @@ export default function AssistantScreen({
       });
 
       if (!audioUri) {
-        console.error(
-          "No audio recording found"
+        Alert.alert(
+          "Recording failed",
+          "No audio recording was found."
         );
 
         return;
@@ -151,17 +187,37 @@ export default function AssistantScreen({
       return;
     }
 
+    Keyboard.dismiss();
+
+    const history = messages
+      .slice(-20)
+      .map((item) => ({
+        role: item.role,
+        content: item.content,
+      }));
+
     setInput("");
     setLoading(true);
 
     try {
-      await addMessage("user", message);
+      await addMessage(
+        "user",
+        message
+      );
 
       const result =
-        await sendChatMessage(message);
+        await sendChatMessage(
+          message,
+          history
+        );
 
-      if (result.type === "tool_call") {
-        if (result.tool === "create_note") {
+      if (
+        result.type === "tool_call"
+      ) {
+        if (
+          result.tool ===
+          "create_note"
+        ) {
           const content =
             result.arguments.content;
 
@@ -180,15 +236,21 @@ export default function AssistantScreen({
             confirmation
           );
 
-          Speech.speak(confirmation, {
-            language: "fi-FI",
-            rate: 1.0,
-          });
+          Speech.speak(
+            confirmation,
+            {
+              language: "fi-FI",
+              rate: 1.0,
+            }
+          );
 
           return;
         }
 
-        if (result.tool === "create_reminder") {
+        if (
+          result.tool ===
+          "create_reminder"
+        ) {
           const granted =
             await requestNotificationPermission();
 
@@ -198,47 +260,90 @@ export default function AssistantScreen({
               "Ilmoituslupaa ei ole annettu."
             );
 
+            Alert.alert(
+              "Notifications disabled",
+              "Enable notifications to use reminders."
+            );
+
             return;
           }
 
           const {
             content,
-            delaySeconds,
+            scheduledAt,
           } = result.arguments;
 
-          await scheduleReminder(
+          const reminderDate =
+            new Date(scheduledAt);
+
+          if (
+            Number.isNaN(
+              reminderDate.getTime()
+            ) ||
+            reminderDate.getTime() <=
+              Date.now()
+          ) {
+            await addMessage(
+              "assistant",
+              "Muistutuksen ajankohtaa ei voitu määrittää."
+            );
+
+            return;
+          }
+
+          await scheduleReminderAt(
             "JARVIS Reminder",
             content,
-            delaySeconds
+            reminderDate
           );
 
+          const formattedDate =
+            reminderDate.toLocaleString(
+              "fi-FI",
+              {
+                day: "numeric",
+                month: "numeric",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+              }
+            );
+
           const confirmation =
-            `Muistutus asetettu: ${content}`;
+            `Muistutus asetettu ajalle ${formattedDate}: ${content}`;
 
           await addMessage(
             "assistant",
             confirmation
           );
 
-          Speech.speak(confirmation, {
-            language: "fi-FI",
-            rate: 1.0,
-          });
+          Speech.speak(
+            confirmation,
+            {
+              language: "fi-FI",
+              rate: 1.0,
+            }
+          );
 
           return;
         }
       }
 
-      if (result.type === "message") {
+      if (
+        result.type === "message"
+      ) {
         await addMessage(
           "assistant",
           result.message
         );
 
-        Speech.speak(result.message, {
-          language: "fi-FI",
-          rate: 1.0,
-        });
+        Speech.speak(
+          result.message,
+          {
+            language: "fi-FI",
+            rate: 1.0,
+          }
+        );
       }
     } catch (error) {
       console.error(
@@ -246,9 +351,17 @@ export default function AssistantScreen({
         error
       );
 
+      const errorMessage =
+        "JARVIS could not process the request. Check that the backend is running and try again.";
+
       await addMessage(
         "assistant",
-        "Could not connect to JARVIS backend."
+        errorMessage
+      );
+
+      Alert.alert(
+        "JARVIS unavailable",
+        "Could not connect to the backend."
       );
     } finally {
       setLoading(false);
@@ -260,7 +373,8 @@ export default function AssistantScreen({
   }: {
     item: Message;
   }) => {
-    const isUser = item.role === "user";
+    const isUser =
+      item.role === "user";
 
     return (
       <View
@@ -272,10 +386,14 @@ export default function AssistantScreen({
         ]}
       >
         <Text style={styles.roleText}>
-          {isUser ? "YOU" : "JARVIS"}
+          {isUser
+            ? "YOU"
+            : "JARVIS"}
         </Text>
 
-        <Text style={styles.messageText}>
+        <Text
+          style={styles.messageText}
+        >
           {item.content}
         </Text>
       </View>
@@ -283,163 +401,257 @@ export default function AssistantScreen({
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={
-        Platform.OS === "ios"
-          ? "padding"
-          : undefined
-      }
-      keyboardVerticalOffset={90}
+    <TouchableWithoutFeedback
+      onPress={Keyboard.dismiss}
+      accessible={false}
     >
-      <View style={styles.topNavigation}>
-        <Pressable
-          style={styles.navigationButton}
-          onPress={startNewChat}
-        >
-          <Text style={styles.navigationText}>
-            New Chat
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={styles.navigationButton}
-          onPress={() =>
-            navigation.navigate("History")
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={
+          Platform.OS === "ios"
+            ? "padding"
+            : undefined
+        }
+        keyboardVerticalOffset={90}
+      >
+        <View
+          style={
+            styles.topNavigation
           }
         >
-          <Text style={styles.navigationText}>
-            History
-          </Text>
-        </Pressable>
+          <Pressable
+            style={
+              styles.navigationButton
+            }
+            onPress={handleNewChat}
+          >
+            <Text
+              style={
+                styles.navigationText
+              }
+            >
+              New Chat
+            </Text>
+          </Pressable>
 
-        <Pressable
-          style={styles.navigationButton}
-          onPress={() =>
-            navigation.navigate("Notes")
-          }
-        >
-          <Text style={styles.navigationText}>
-            Notes
-          </Text>
-        </Pressable>
+          <Pressable
+            style={
+              styles.navigationButton
+            }
+            onPress={() => {
+              Keyboard.dismiss();
 
-        <Pressable
-          style={styles.navigationButton}
-          onPress={() =>
-            navigation.navigate("Reminders")
-          }
-        >
-          <Text style={styles.navigationText}>
-            Reminders
-          </Text>
-        </Pressable>
-      </View>
+              navigation.navigate(
+                "History"
+              );
+            }}
+          >
+            <Text
+              style={
+                styles.navigationText
+              }
+            >
+              History
+            </Text>
+          </Pressable>
 
-      {messages.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <Text style={styles.logo}>
-            JARVIS
-          </Text>
+          <Pressable
+            style={
+              styles.navigationButton
+            }
+            onPress={() => {
+              Keyboard.dismiss();
 
-          <Text style={styles.subtitle}>
-            Personal AI Assistant
-          </Text>
+              navigation.navigate(
+                "Notes"
+              );
+            }}
+          >
+            <Text
+              style={
+                styles.navigationText
+              }
+            >
+              Notes
+            </Text>
+          </Pressable>
 
-          <Text style={styles.status}>
-            System ready
-          </Text>
+          <Pressable
+            style={
+              styles.navigationButton
+            }
+            onPress={() => {
+              Keyboard.dismiss();
 
-          <Text style={styles.description}>
-            How can I help you?
-          </Text>
+              navigation.navigate(
+                "Reminders"
+              );
+            }}
+          >
+            <Text
+              style={
+                styles.navigationText
+              }
+            >
+              Reminders
+            </Text>
+          </Pressable>
         </View>
-      ) : (
-        <FlatList
-          data={messages}
-          keyExtractor={(item) => item.id}
-          renderItem={renderMessage}
-          contentContainerStyle={
-            styles.messageList
-          }
-        />
-      )}
 
-      {loading && (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator />
+        {messages.length === 0 ? (
+          <View
+            style={
+              styles.emptyContainer
+            }
+          >
+            <Text style={styles.logo}>
+              JARVIS
+            </Text>
 
-          <Text style={styles.loadingText}>
-            JARVIS is thinking...
-          </Text>
+            <Text
+              style={styles.subtitle}
+            >
+              Personal AI Assistant
+            </Text>
+
+            <Text
+              style={styles.status}
+            >
+              System ready
+            </Text>
+
+            <Text
+              style={
+                styles.description
+              }
+            >
+              How can I help you?
+            </Text>
+          </View>
+        ) : (
+          <FlatList
+            data={messages}
+            keyExtractor={(item) =>
+              item.id
+            }
+            renderItem={
+              renderMessage
+            }
+            contentContainerStyle={
+              styles.messageList
+            }
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={
+              Platform.OS === "ios"
+                ? "interactive"
+                : "on-drag"
+            }
+          />
+        )}
+
+        {loading && (
+          <View
+            style={
+              styles.loadingContainer
+            }
+          >
+            <ActivityIndicator />
+
+            <Text
+              style={
+                styles.loadingText
+              }
+            >
+              JARVIS is thinking...
+            </Text>
+          </View>
+        )}
+
+        {transcribing && (
+          <View
+            style={
+              styles.loadingContainer
+            }
+          >
+            <ActivityIndicator />
+
+            <Text
+              style={
+                styles.loadingText
+              }
+            >
+              Transcribing...
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.inputArea}>
+          <TextInput
+            style={styles.input}
+            value={input}
+            onChangeText={setInput}
+            placeholder="Message JARVIS..."
+            placeholderTextColor="#777777"
+            multiline
+            editable={
+              !loading &&
+              !transcribing
+            }
+          />
+
+          <Pressable
+            style={[
+              styles.micButton,
+
+              recorderState.isRecording &&
+                styles.micButtonRecording,
+
+              transcribing &&
+                styles.buttonDisabled,
+            ]}
+            onPress={
+              recorderState.isRecording
+                ? stopRecording
+                : startRecording
+            }
+            disabled={transcribing}
+          >
+            <Text
+              style={
+                styles.micButtonText
+              }
+            >
+              {recorderState.isRecording
+                ? "Stop"
+                : "Mic"}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            style={[
+              styles.sendButton,
+
+              (loading ||
+                transcribing) &&
+                styles.sendButtonDisabled,
+            ]}
+            onPress={sendMessage}
+            disabled={
+              loading ||
+              transcribing
+            }
+          >
+            <Text
+              style={
+                styles.sendButtonText
+              }
+            >
+              Send
+            </Text>
+          </Pressable>
         </View>
-      )}
-
-      {transcribing && (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator />
-
-          <Text style={styles.loadingText}>
-            Transcribing...
-          </Text>
-        </View>
-      )}
-
-      <View style={styles.inputArea}>
-        <TextInput
-          style={styles.input}
-          value={input}
-          onChangeText={setInput}
-          placeholder="Message JARVIS..."
-          placeholderTextColor="#777777"
-          multiline
-          editable={
-            !loading &&
-            !transcribing
-          }
-        />
-
-        <Pressable
-          style={[
-            styles.micButton,
-            recorderState.isRecording &&
-              styles.micButtonRecording,
-            transcribing &&
-              styles.buttonDisabled,
-          ]}
-          onPress={
-            recorderState.isRecording
-              ? stopRecording
-              : startRecording
-          }
-          disabled={transcribing}
-        >
-          <Text style={styles.micButtonText}>
-            {recorderState.isRecording
-              ? "Stop"
-              : "Mic"}
-          </Text>
-        </Pressable>
-
-        <Pressable
-          style={[
-            styles.sendButton,
-            (loading ||
-              transcribing) &&
-              styles.sendButtonDisabled,
-          ]}
-          onPress={sendMessage}
-          disabled={
-            loading ||
-            transcribing
-          }
-        >
-          <Text style={styles.sendButtonText}>
-            Send
-          </Text>
-        </Pressable>
-      </View>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </TouchableWithoutFeedback>
   );
 }
 
